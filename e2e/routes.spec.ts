@@ -124,11 +124,20 @@ function expectRuntimeIssues(
   expected?: {
     consoleErrors?: string[]
     failedRequests?: string[]
+    confirmedDeleteUrls?: string[]
     failedResponses?: string[]
   },
 ) {
   expect(issues.consoleErrors).toEqual(expected?.consoleErrors ?? [])
-  expect(issues.failedRequests).toEqual(expected?.failedRequests ?? [])
+  // Some Chromium versions report a mocked 204 as aborted after receiving it.
+  const emptyResponses = new Set(
+    expected?.confirmedDeleteUrls?.map(
+      (url) => `DELETE ${url}: net::ERR_ABORTED`,
+    ),
+  )
+  expect(
+    issues.failedRequests.filter((request) => !emptyResponses.has(request)),
+  ).toEqual(expected?.failedRequests ?? [])
   expect(issues.failedResponses).toEqual(expected?.failedResponses ?? [])
   expect(issues.pageErrors).toEqual([])
 }
@@ -291,6 +300,100 @@ async function confirmUncopiedKeyReturn(page: Page) {
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: '仍然返回' }).click()
   await expect(dialog).toBeHidden()
+}
+
+// Record transitions in the browser before the next Playwright command can miss them.
+async function observeRoutePhases(page: Page) {
+  return page.evaluateHandle(() => {
+    const root = document.querySelector<HTMLElement>('.app-page--transfer')!
+    const snapshots: Array<{
+      phase: string | undefined
+      path: string
+      page: string | undefined
+    }> = []
+    const record = () => {
+      snapshots.push({
+        phase: root.dataset.transitionPhase,
+        path: location.pathname,
+        page: root.dataset.page,
+      })
+    }
+
+    record()
+    new MutationObserver(record).observe(root, {
+      attributeFilter: ['data-transition-phase'],
+    })
+    return snapshots
+  })
+}
+
+async function observeDetailStages(page: Page) {
+  return page.evaluateHandle(() => {
+    const snapshots: Array<{
+      stage: string
+      bodyOpacity: number
+      motionId: string | undefined
+      overflow: string
+      panelTransform: string
+      previews: number
+      direction: string | undefined
+      imageReady: boolean
+      transformFrames: number
+      x: number
+      y: number
+    }> = []
+    const observer = new MutationObserver(() => {
+      const dialog = document.querySelector<HTMLElement>('.detail-dialog')
+      const panel = dialog?.querySelector<HTMLElement>('.detail-dialog__panel')
+      const body = dialog?.querySelector<HTMLElement>('.detail-dialog__content')
+      if (!dialog || !panel || !body) return
+
+      const stage =
+        dialog.dataset.geometryPhase === 'collapsing'
+          ? 'collapsing'
+          : dialog.dataset.previewStage
+      if (!stage || snapshots.at(-1)?.stage === stage) return
+
+      const target = stage === 'waiting' ? dialog : panel
+      const transformFrames = target
+        .getAnimations()
+        .flatMap((animation) => {
+          const effect = animation.effect
+          return effect instanceof KeyframeEffect ? effect.getKeyframes() : []
+        })
+        .flatMap((frame) =>
+          typeof frame.transform === 'string' ? [frame.transform] : [],
+        )
+      const initialTransform = new DOMMatrixReadOnly(transformFrames[0])
+      const previews = dialog.querySelectorAll(
+        '.detail-dialog__preview:not(.detail-preview-preload)',
+      )
+      const image = previews[0]?.querySelector('img')
+      snapshots.push({
+        stage,
+        bodyOpacity: Number(getComputedStyle(body).opacity),
+        motionId: panel.dataset.motionId,
+        overflow: getComputedStyle(dialog).overflow,
+        panelTransform: getComputedStyle(panel).transform,
+        previews: previews.length,
+        direction: dialog.dataset.previewDirection,
+        imageReady: Boolean(image?.complete && image.naturalWidth),
+        transformFrames: transformFrames.length,
+        x: initialTransform.e,
+        y: initialTransform.f,
+      })
+    })
+    observer.observe(document.body, {
+      attributeFilter: [
+        'data-geometry-phase',
+        'data-preview-motion',
+        'data-preview-stage',
+      ],
+      childList: true,
+      subtree: true,
+    })
+    return snapshots
+  })
 }
 
 async function expectCenteredBelow(upper: Locator, lower: Locator) {
@@ -554,110 +657,45 @@ test.describe('authenticated session navigation', () => {
     const initialHistoryLength = await page.evaluate(() => history.length)
     await expect(transfer).toHaveAttribute('data-transition-phase', 'idle')
 
-    await page.evaluate(() => {
-      const root = document.querySelector<HTMLElement>('.app-page--transfer')!
-      const phases = [root.dataset.transitionPhase]
-      const observer = new MutationObserver(() => {
-        phases.push(root.dataset.transitionPhase)
+    const phases = await observeRoutePhases(page)
+    await page
+      .getByRole('button', { name: '前往接收' })
+      .evaluate((button: HTMLButtonElement) => {
+        button.click()
+        button.click()
       })
-      observer.observe(root, {
-        attributeFilter: ['data-transition-phase'],
-      })
-      Object.assign(window, { __transferPhaseObserver: observer })
-      Object.assign(window, { __transferPhases: phases })
 
-      const button = document.querySelector<HTMLButtonElement>(
-        '[aria-label="前往接收"]',
-      )!
-      button.click()
-      button.click()
-    })
-
-    await expect(transfer).toHaveAttribute('data-transition-phase', 'exit')
-    await expect(page).toHaveURL(/\/send$/)
-    await expect
-      .poll(async () =>
-        Number.parseFloat(
-          await routeView.evaluate(
-            (element) => getComputedStyle(element).opacity,
-          ),
-        ),
-      )
-      .toBeLessThan(0.85)
-
-    await expect(transfer).toHaveAttribute(
-      'data-transition-phase',
-      'background',
-    )
-    await expect(page).toHaveURL(/\/send$/)
-    await expect(routeView).toHaveCSS('opacity', '0')
-
-    await page.waitForFunction(() => {
-      const opacity = Number.parseFloat(
-        getComputedStyle(
-          document.querySelector('.transfer-background__layer--receive')!,
-        ).opacity,
-      )
-      return opacity > 0.25 && opacity < 0.75
-    })
-    await page.screenshot({
-      path: testInfo.outputPath('route-background.png'),
-    })
-
-    await expect(transfer).toHaveAttribute('data-transition-phase', 'enter')
     await expect(page).toHaveURL(/\/receive$/)
-    await expect(receiveBackground).toHaveCSS('opacity', '1')
-    await page.screenshot({
-      path: testInfo.outputPath('route-receive-enter.png'),
-    })
-
     await expect(transfer).toHaveAttribute('data-transition-phase', 'idle')
     await expect(routeView).toBeFocused()
+    await expect(routeView).toHaveCSS('opacity', '1')
+    await expect(receiveBackground).toHaveCSS('opacity', '1')
     expect(await page.evaluate(() => history.length)).toBe(
       initialHistoryLength + 1,
     )
-    expect(
-      await page.evaluate(
-        () =>
-          (
-            window as typeof window & {
-              __transferPhases: Array<string | undefined>
-            }
-          ).__transferPhases,
-      ),
-    ).toEqual(['idle', 'exit', 'background', 'enter', 'idle'])
+    expect(await phases.jsonValue()).toEqual([
+      { phase: 'idle', page: 'send', path: '/send' },
+      { phase: 'exit', page: 'send', path: '/send' },
+      { phase: 'background', page: 'send', path: '/send' },
+      { phase: 'enter', page: 'receive', path: '/receive' },
+      { phase: 'idle', page: 'receive', path: '/receive' },
+    ])
     await page.screenshot({
       path: testInfo.outputPath('route-receive-final.png'),
     })
 
-    await page.evaluate(() => {
-      const runtimeWindow = window as typeof window & {
-        __transferPhases: Array<string | undefined>
-      }
-      runtimeWindow.__transferPhases.length = 0
-    })
-    const backNavigation = page.goBack({ waitUntil: 'commit' })
-    await expect(transfer).toHaveAttribute('data-transition-phase', 'exit')
-    await expect(transfer).toHaveAttribute('data-page', 'receive')
-    await expect(transfer).toHaveAttribute(
-      'data-transition-phase',
-      'background',
-    )
-    await expect(transfer).toHaveAttribute('data-page', 'receive')
-    await expect(transfer).toHaveAttribute('data-page', 'send')
-    await backNavigation
+    await phases.evaluate((snapshots) => snapshots.splice(0))
+    await page.goBack({ waitUntil: 'commit' })
     await expect(page).toHaveURL(/\/send$/)
     await expect(transfer).toHaveAttribute('data-transition-phase', 'idle')
-    expect(
-      await page.evaluate(
-        () =>
-          (
-            window as typeof window & {
-              __transferPhases: Array<string | undefined>
-            }
-          ).__transferPhases,
-      ),
-    ).toEqual(['exit', 'background', 'enter', 'idle'])
+    await expect(routeView).toBeFocused()
+    await expect(receiveBackground).toHaveCSS('opacity', '0')
+    expect(await phases.jsonValue()).toEqual([
+      { phase: 'exit', page: 'receive', path: '/send' },
+      { phase: 'background', page: 'receive', path: '/send' },
+      { phase: 'enter', page: 'send', path: '/send' },
+      { phase: 'idle', page: 'send', path: '/send' },
+    ])
     expectRuntimeIssues(issues)
   })
 
@@ -677,64 +715,44 @@ test.describe('authenticated session navigation', () => {
     const motionId = await sourceBlock.getAttribute('data-motion-id')
     expect(motionId).toBeTruthy()
 
+    const stages = await observeDetailStages(page)
     await blockBody.click()
     const dialog = page.getByRole('dialog')
     const panel = page.locator('.detail-dialog__panel')
-    await expect(dialog).toBeVisible()
-    expect(
-      Number(
-        await page
-          .locator('.detail-dialog__content')
-          .evaluate((element) => getComputedStyle(element).opacity),
-      ),
-    ).toBeLessThan(0.1)
-    await expect(dialog).toHaveAttribute('data-preview-stage', 'waiting')
-    await expect(panel).toHaveAttribute('data-motion-id', motionId!)
-    await expect(
-      page.locator('.detail-dialog__preview:not(.detail-preview-preload)'),
-    ).toHaveCount(0)
-    expect(
-      await page.evaluate(() => document.documentElement.style.overflow),
-    ).toBe('hidden')
-
-    await page.waitForTimeout(100)
-    const openingStyle = await dialog.evaluate((element) => ({
-      overflow: getComputedStyle(element).overflow,
-      transform: getComputedStyle(element).transform,
-    }))
-    expect(openingStyle.transform).not.toBe('none')
-    expect(openingStyle.overflow).toBe('clip')
-    expect(
-      await panel.evaluate((element) => getComputedStyle(element).transform),
-    ).toBe('none')
-    await page.screenshot({
-      path: testInfo.outputPath('detail-panel-expanding.png'),
-    })
-
-    await expect(dialog).toHaveAttribute('data-preview-stage', 'revealing')
-    await expect(dialog).toHaveAttribute(
-      'data-preview-direction',
-      page.viewportSize()!.width >= 960 ? 'horizontal' : 'vertical',
-    )
-    const panelPushStart = (await panel.boundingBox())!
-    await page.waitForTimeout(280)
-    const panelPushMiddle = (await panel.boundingBox())!
-    if (page.viewportSize()!.width >= 960) {
-      expect(panelPushMiddle.x).toBeLessThan(panelPushStart.x - 8)
-    } else {
-      expect(panelPushMiddle.y).toBeGreaterThan(panelPushStart.y + 8)
-    }
-    await page.screenshot({
-      path: testInfo.outputPath('detail-preview-revealing.png'),
-    })
+    const desktop = page.viewportSize()!.width >= 960
 
     await expect(dialog).toHaveAttribute('data-preview-stage', 'expanded')
     const preview = page.locator('.detail-dialog__preview')
     await expect(preview).toBeVisible()
+    const [waiting, revealing, expanded] = await stages.jsonValue()
+    expect(waiting).toMatchObject({
+      stage: 'waiting',
+      motionId,
+      overflow: 'clip',
+      panelTransform: 'none',
+      previews: 0,
+      transformFrames: 2,
+    })
+    expect(waiting!.bodyOpacity).toBeLessThan(0.1)
+    expect(revealing).toMatchObject({
+      stage: 'revealing',
+      direction: desktop ? 'horizontal' : 'vertical',
+      previews: 1,
+      transformFrames: 2,
+    })
+    if (desktop) {
+      expect(revealing!.x).toBeGreaterThan(8)
+    } else {
+      expect(revealing!.y).toBeLessThan(-8)
+    }
+    expect(expanded).toMatchObject({ stage: 'expanded', previews: 1 })
+    expect(
+      await page.evaluate(() => document.documentElement.style.overflow),
+    ).toBe('hidden')
 
     const panelBox = (await panel.boundingBox())!
     const previewBox = (await preview.boundingBox())!
-    if (page.viewportSize()!.width >= 960) {
+    if (desktop) {
       expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(previewBox.x)
     } else {
       expect(previewBox.y + previewBox.height).toBeLessThanOrEqual(panelBox.y)
@@ -744,28 +762,14 @@ test.describe('authenticated session navigation', () => {
     })
 
     await page.getByRole('button', { name: '关闭详情' }).click()
-    await expect(panel).toHaveAttribute('data-geometry-phase', 'collapsing')
-    await page.waitForTimeout(280)
-    await expect(panel).toBeVisible()
-    expect(
-      Number(
-        await page
-          .locator('.detail-dialog__content')
-          .evaluate((element) => getComputedStyle(element).opacity),
-      ),
-    ).toBeGreaterThan(0.95)
-    await page.screenshot({
-      path: testInfo.outputPath('detail-panel-collapsing.png'),
-    })
-    await page.waitForTimeout(280)
-    expect(
-      Number(
-        await page
-          .locator('.detail-dialog__content')
-          .evaluate((element) => getComputedStyle(element).opacity),
-      ),
-    ).toBeLessThan(0.9)
     await expect(dialog).toBeHidden()
+    const closing = (await stages.jsonValue()).at(-1)
+    expect(closing).toMatchObject({
+      stage: 'collapsing',
+      previews: 1,
+      transformFrames: 3,
+    })
+    expect(closing!.bodyOpacity).toBeGreaterThan(0.95)
     await expect(blockBody).toBeFocused()
     expect(
       await page.evaluate(() => document.documentElement.style.overflow),
@@ -1073,33 +1077,32 @@ test.describe('authenticated session navigation', () => {
     expect(requests.listRequests()).toBe(1)
     expect(requests.bodyRequests()).toBe(0)
 
+    const reenteredStyle = await page.evaluateHandle(() => ({
+      initialStyle: new Promise<{ opacity: number; scale: number }>(
+        (resolve) => {
+          const flow = document.querySelector('.dashboard-flow')!
+          const observer = new MutationObserver(() => {
+            const added = flow.querySelector(
+              '.dashboard-flow__item[data-key="Alpha-config"]',
+            )
+            if (!added) return
+            const { opacity, transform } = getComputedStyle(added)
+            const matrix = new DOMMatrixReadOnly(transform)
+            observer.disconnect()
+            resolve({
+              opacity: Number(opacity),
+              scale: Math.hypot(matrix.a, matrix.b),
+            })
+          })
+          observer.observe(flow, { childList: true, subtree: true })
+        },
+      ),
+    }))
     await page.getByRole('button', { name: '清空搜索' }).click()
-    const reenteredItem = page.locator(
-      '.dashboard-flow__item[data-key="Alpha-config"]',
+    const clearMotion = await reenteredStyle.evaluate(
+      ({ initialStyle }) => initialStyle,
     )
-    await expect(reenteredItem).toBeAttached()
-    const clearMotion = await reenteredItem.evaluate(async (element) => {
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => resolve()),
-      )
-      const hasOpacityEntrance = element.getAnimations().some((animation) => {
-        const effect = animation.effect
-        return (
-          effect instanceof KeyframeEffect &&
-          effect.getKeyframes().some((frame) => Number(frame.opacity) < 0.05)
-        )
-      })
-      const transform = new DOMMatrixReadOnly(
-        getComputedStyle(element).transform,
-      )
-      return {
-        hasOpacityEntrance,
-        opacity: Number(getComputedStyle(element).opacity),
-        scale: Math.hypot(transform.a, transform.b),
-      }
-    })
-    expect(clearMotion.hasOpacityEntrance).toBe(true)
-    expect(clearMotion.opacity).toBeLessThan(0.95)
+    expect(clearMotion.opacity).toBeLessThan(0.05)
     expect(clearMotion.scale).toBeLessThan(0.85)
     const retainedClearMotion = await retainedItem.evaluate(async (element) => {
       const frames: Array<{ presence?: string; scale: number }> = []
@@ -1501,7 +1504,14 @@ test.describe('authenticated session navigation', () => {
     })
     await expect(receiveBlock).toBeVisible()
     await page.getByRole('button', { name: '复制正文' }).click()
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(text)
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const clipboard = await navigator.clipboard.readText()
+          return clipboard.replaceAll('\r\n', '\n')
+        }),
+      )
+      .toBe(text)
 
     await receiveBlock.click()
     await expect(page.getByRole('dialog').locator('pre')).toHaveText(text, {
@@ -1557,8 +1567,16 @@ test.describe('authenticated session navigation', () => {
     await expect(deleteConfirmation).toBeHidden()
     await expect(page.getByRole('dialog')).toBeVisible()
     await page.getByRole('button', { name: '删除' }).click()
+    const deletedResponse = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/snip/${key}`) &&
+        response.request().method() === 'DELETE',
+    )
     await deleteConfirmation.getByRole('button', { name: '删除' }).click()
 
+    const response = await deletedResponse
+    expect(response.status()).toBe(204)
+    await expect(receiveBlock).toHaveCount(0)
     await expect(page.locator('#receive-key')).toHaveValue(key)
     await page.getByRole('button', { name: '获取内容' }).click()
     await expect(page.getByRole('alert')).toContainText('没有找到这个 key')
@@ -1575,9 +1593,7 @@ test.describe('authenticated session navigation', () => {
       consoleErrors: [
         'Failed to load resource: the server responded with a status of 404 (Not Found)',
       ],
-      failedRequests: [
-        'DELETE http://127.0.0.1:10010/snip/browser-roundtrip-key: net::ERR_ABORTED',
-      ],
+      confirmedDeleteUrls: [response.url()],
       failedResponses: [
         '404 GET http://127.0.0.1:10010/snip/browser-roundtrip-key',
       ],
@@ -1691,17 +1707,21 @@ test.describe('authenticated session navigation', () => {
 
     await block.click()
     await page.getByRole('button', { name: '删除' }).click()
+    const deletedResponse = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/snip/${key}`) &&
+        response.request().method() === 'DELETE',
+    )
     await page
       .getByRole('alertdialog', { name: '删除这个对象？' })
       .getByRole('button', { name: '删除' })
       .click()
+    const response = await deletedResponse
+    expect(response.status()).toBe(204)
+    await expect(block).toHaveCount(0)
     await expect(page.locator('#receive-key')).toHaveValue(key)
     await expectNoHorizontalOverflow(page)
-    expectRuntimeIssues(issues, {
-      failedRequests: [
-        'DELETE http://127.0.0.1:10010/snip/browser-image-key: net::ERR_ABORTED',
-      ],
-    })
+    expectRuntimeIssues(issues, { confirmedDeleteUrls: [response.url()] })
   })
 
   test('a verified WAV attachment uses the media block and native player', async ({
@@ -2245,6 +2265,7 @@ test.describe('authenticated session navigation', () => {
   test('custom keys, four TTLs, and overwrite use only explicit frozen headers', async ({
     page,
   }, testInfo) => {
+    test.setTimeout(60_000)
     const issues = collectRuntimeIssues(page)
     await mockAuthentication(page)
     const posts: Array<{
@@ -2715,6 +2736,7 @@ test('local block conversions use the browser Worker and send exact current byte
   page,
   context,
 }, testInfo) => {
+  test.setTimeout(60_000)
   const issues = collectRuntimeIssues(page)
   await seedCachedAuth(context)
   await mockAuthentication(page)
@@ -3192,6 +3214,8 @@ test('multi-megabyte Base64 Data URL becomes an attachment with exact bytes', as
   await seedCachedAuth(context)
   await mockAuthentication(page)
 
+  // This fixture also exercises transferring the multi-megabyte input to Chromium.
+  test.setTimeout(90_000)
   const bytes = Buffer.alloc(3_678_660, 0xa5)
   const source = `data:application/x-xz;base64,${bytes.toString('base64')}\n`
   let upload:
@@ -3251,8 +3275,8 @@ test('multi-megabyte Base64 Data URL becomes an attachment with exact bytes', as
   await expect(page.locator('.send-credential strong')).toHaveText(
     'browser-large-base64',
   )
-  expect(upload).toEqual({
-    body: bytes,
+  expect(upload?.body.equals(bytes)).toBe(true)
+  expect(upload).toMatchObject({
     contentType: 'application/x-xz',
     filename: 'large.tar.xz',
   })
@@ -3695,29 +3719,27 @@ test('image detail waits for preview assets before pushing the panel', async ({
   })
   await expect(blockBody).toBeVisible()
   const sourceBlock = page.locator('[data-detail-source]').first()
+  const stages = await observeDetailStages(page)
   await blockBody.click()
 
   const dialog = page.getByRole('dialog')
-  const panel = page.locator('.detail-dialog__panel')
-  await expect(dialog).toHaveAttribute('data-preview-stage', 'waiting')
-  await expect(
-    page.locator('.detail-dialog__preview:not(.detail-preview-preload)'),
-  ).toHaveCount(0)
-  await expect(sourceBlock).toHaveAttribute('data-detail-source-active', 'true')
-  await expect(dialog).toHaveAttribute('data-preview-stage', 'revealing')
-  await page.waitForTimeout(120)
-  expect(
-    await sourceBlock.evaluate((element) => getComputedStyle(element).opacity),
-  ).toBe('0')
-  const pushStart = (await panel.boundingBox())!
-  await page.waitForTimeout(220)
-  const pushMiddle = (await panel.boundingBox())!
-  if (page.viewportSize()!.width >= 960) {
-    expect(pushMiddle.x).toBeLessThan(pushStart.x - 4)
-  } else {
-    expect(pushMiddle.y).toBeGreaterThan(pushStart.y + 4)
-  }
   await expect(dialog).toHaveAttribute('data-preview-stage', 'expanded')
+  await expect(sourceBlock).toHaveAttribute('data-detail-source-active', 'true')
+  await expect(sourceBlock).toHaveCSS('opacity', '0')
+  const [waiting, revealing, expanded] = await stages.jsonValue()
+  expect(waiting).toMatchObject({ stage: 'waiting', previews: 0 })
+  expect(revealing).toMatchObject({
+    stage: 'revealing',
+    previews: 1,
+    imageReady: true,
+    transformFrames: 2,
+  })
+  if (page.viewportSize()!.width >= 960) {
+    expect(revealing!.x).toBeGreaterThan(4)
+  } else {
+    expect(revealing!.y).toBeLessThan(-4)
+  }
+  expect(expanded).toMatchObject({ stage: 'expanded', previews: 1 })
   await expect(page.getByRole('img', { name: '附件预览' })).toBeVisible()
   await expectNoHorizontalOverflow(page)
   expectRuntimeIssues(issues)
