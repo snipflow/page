@@ -27,6 +27,8 @@ import {
   statsResponseSchema,
 } from './schemas.ts'
 
+const PART_BYTES = 99_999
+
 type FetchImplementation = typeof fetch
 
 export interface SnipApiOptions {
@@ -309,16 +311,37 @@ export function createSnipApi({
         options: input.options,
         ...(input.source ? { source: input.source } : {}),
       })
-      const response = await request('/snip', {
-        method: 'POST',
-        operation: 'create',
-        expectedStatus: 201,
-        headers,
-        body: upload.body,
-        authSessionId: currentAuthorization.sessionId,
-        ...(signal ? { signal } : {}),
-      })
-      return parseControlResponse(response, createSnipResponseSchema, 'create')
+      throwIfRequestAborted(signal, 'create')
+      const source = new Response(await upload.body.arrayBuffer())
+      const compressed = await new Response(
+        source.body!.pipeThrough(new CompressionStream('gzip')),
+      ).blob()
+      const id = crypto.randomUUID()
+      for (let offset = 0; ; offset += PART_BYTES) {
+        const end = Math.min(offset + PART_BYTES, compressed.size)
+        const last = end === compressed.size
+        const partHeaders = new Headers(headers)
+        partHeaders.set(
+          'X-Snip-Upload',
+          `gzip ${id} ${offset}/${compressed.size} ${upload.body.size}`,
+        )
+        const response = await request('/snip', {
+          method: 'POST',
+          operation: 'create',
+          expectedStatus: last ? 201 : 204,
+          headers: partHeaders,
+          body: compressed.slice(offset, end),
+          authSessionId: currentAuthorization.sessionId,
+          ...(signal ? { signal } : {}),
+        })
+        if (last) {
+          return parseControlResponse(
+            response,
+            createSnipResponseSchema,
+            'create',
+          )
+        }
+      }
     },
 
     async list(cursor, signal) {

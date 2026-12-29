@@ -1,5 +1,6 @@
 // @vitest-environment node
 
+import { decodeUpload } from '../test/msw-handlers.ts'
 import { http, HttpResponse } from 'msw'
 import type { CreateSnipResponse } from '../domain/models.ts'
 import { createSnipApi, type SnipReadCallbacks } from './snip-api.ts'
@@ -205,7 +206,7 @@ describe('create', () => {
 
     apiServer.use(
       http.post(`${API_TEST_ORIGIN}/snip`, async ({ request }) => {
-        received = new Uint8Array(await request.arrayBuffer())
+        received = new Uint8Array(await decodeUpload(request).arrayBuffer())
         receivedContentType = request.headers.get('content-type')
         return HttpResponse.json(createResponse(), { status: 201 })
       }),
@@ -228,13 +229,56 @@ describe('create', () => {
     expect(receivedContentType).toBe('application/octet-stream')
   })
 
+  it('sends one gzip stream in ordered requests below 100,000 bytes', async () => {
+    const bytes = new Uint8Array(215_000)
+    for (let start = 0; start < bytes.length; start += 65_536) {
+      crypto.getRandomValues(bytes.subarray(start, start + 65_536))
+    }
+    const parts: ArrayBuffer[] = []
+    const descriptors: string[] = []
+    const api = makeApi({
+      fetch: async (url, init) => {
+        const request = new Request(url, init)
+        descriptors.push(request.headers.get('x-snip-upload') ?? '')
+        parts.push(await request.arrayBuffer())
+        return parts.length < 3
+          ? new Response(null, { status: 204 })
+          : Response.json(createResponse({ size: bytes.length }), {
+              status: 201,
+            })
+      },
+    })
+    await api.create({
+      content: {
+        kind: 'attachment',
+        body: new Blob([bytes]),
+        contentType: 'application/octet-stream',
+        filename: 'sample.bin',
+        inspection: binaryInspection,
+        previewVersion: 0,
+        sourceText: null,
+      },
+      options: { key: null, ttlSeconds: null, overwrite: false },
+    })
+    const packed = new Blob(parts)
+    const id = descriptors[0]?.split(' ')[1]
+    expect(descriptors).toEqual(
+      [0, 99_999, 199_998].map(
+        (offset) => `gzip ${id} ${offset}/${packed.size} ${bytes.length}`,
+      ),
+    )
+    expect(parts.every((part) => part.byteLength < 100_000)).toBe(true)
+    const decoded = packed.stream().pipeThrough(new DecompressionStream('gzip'))
+    expect(await new Response(decoded).arrayBuffer()).toEqual(bytes.buffer)
+  })
+
   it('preserves exact text whitespace and UTF-8 bytes', async () => {
     const text = '  first line\n第二行\n'
     let received = new Uint8Array()
 
     apiServer.use(
       http.post(`${API_TEST_ORIGIN}/snip`, async ({ request }) => {
-        received = new Uint8Array(await request.arrayBuffer())
+        received = new Uint8Array(await decodeUpload(request).arrayBuffer())
         return HttpResponse.json(
           createResponse({
             contentType: 'text/plain; charset=utf-8',

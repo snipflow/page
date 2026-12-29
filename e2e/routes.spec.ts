@@ -1,13 +1,21 @@
+import { gunzipSync } from 'node:zlib'
 import {
   expect,
   test,
   type BrowserContext,
   type Locator,
   type Page,
+  type Request,
 } from '@playwright/test'
 
 const AUTH_STORAGE_KEY = 'snipflow.auth'
 const BROWSER_TEST_TOKEN = 'browser-fixture-token'
+
+function decodeUpload(request: Request) {
+  const data = request.postDataBuffer()
+  if (!data) throw new Error('Missing gzip body')
+  return gunzipSync(data)
+}
 
 function silentWav() {
   const sampleRate = 8_000
@@ -1279,7 +1287,7 @@ test.describe('authenticated session navigation', () => {
         return
       }
       createCount += 1
-      storedBody = route.request().postDataBuffer()
+      storedBody = decodeUpload(route.request())
       const headers = route.request().headers()
       expect(headers['x-snip-key']).toBeUndefined()
       expect(headers['x-snip-ttl']).toBe('86400')
@@ -1596,7 +1604,7 @@ test.describe('authenticated session navigation', () => {
         return
       }
       createCount += 1
-      storedBody = route.request().postDataBuffer()
+      storedBody = decodeUpload(route.request())
       const headers = route.request().headers()
       expect(headers['content-type']).toBe('image/png')
       expect(headers['x-snip-filename']).toBe(filename)
@@ -1710,7 +1718,7 @@ test.describe('authenticated session navigation', () => {
         await route.fallback()
         return
       }
-      storedBody = route.request().postDataBuffer()
+      storedBody = decodeUpload(route.request())
       expect(route.request().headers()['content-type']).toBe('audio/wav')
       expect(route.request().headers()['x-snip-filename']).toBe(filename)
       await route.fulfill({
@@ -1820,7 +1828,7 @@ test.describe('authenticated session navigation', () => {
     const key = 'code-preview'
     await page.route('**/snip', async (route) => {
       if (route.request().method() !== 'POST') return route.fallback()
-      expect(route.request().postDataBuffer()).toEqual(Buffer.from(source))
+      expect(decodeUpload(route.request())).toEqual(Buffer.from(source))
       expect(route.request().headers()['content-type']).toBe('text/x-python')
       await route.fulfill({
         status: 201,
@@ -1895,7 +1903,7 @@ test.describe('authenticated session navigation', () => {
     const source = '姓名,备注,分数\n小明,"喜欢,逗号",98\n小红,95,95\n'
     await page.route('**/snip', async (route) => {
       if (route.request().method() !== 'POST') return route.fallback()
-      expect(route.request().postDataBuffer()).toEqual(Buffer.from(source))
+      expect(decodeUpload(route.request())).toEqual(Buffer.from(source))
       expect(route.request().headers()['content-type']).toBe('text/csv')
       await route.fulfill({
         status: 201,
@@ -1952,7 +1960,7 @@ test.describe('authenticated session navigation', () => {
         await route.fallback()
         return
       }
-      storedBody = route.request().postDataBuffer()
+      storedBody = decodeUpload(route.request())
       expect(route.request().headers()['content-type']).toBe('text/plain')
       expect(route.request().headers()['x-snip-filename']).toBe(filename)
       await route.fulfill({
@@ -2260,7 +2268,7 @@ test.describe('authenticated session navigation', () => {
       }
       const headers = request.headers()
       const record = {
-        body: request.postData() ?? '',
+        body: decodeUpload(request).toString(),
         key: headers['x-snip-key'],
         overwrite: headers['x-snip-overwrite'],
         ttl: headers['x-snip-ttl'],
@@ -2490,7 +2498,7 @@ test.describe('authenticated session navigation', () => {
       }
       const headers = request.headers()
       upload = {
-        body: request.postDataBuffer() ?? Buffer.alloc(0),
+        body: decodeUpload(request),
         contentType: headers['content-type'],
         filename: headers['x-snip-filename'],
       }
@@ -2633,7 +2641,7 @@ test('local block conversions use the browser Worker and send exact current byte
     }
     const request = route.request()
     const headers = request.headers()
-    const body = request.postDataBuffer() ?? Buffer.alloc(0)
+    const body = decodeUpload(request)
     uploads.push({
       body,
       contentType: headers['content-type'] ?? '',
@@ -2889,7 +2897,7 @@ test('XZ files retain bytes through upload, conversion, receive, and dashboard c
       return
     }
     const headers = route.request().headers()
-    upload = route.request().postDataBuffer() ?? Buffer.alloc(0)
+    upload = decodeUpload(route.request())
     expect(headers['content-type']).toBe('application/x-xz')
     expect(headers['x-snip-filename']).toBe('snippet.xz')
     await route.fulfill({
@@ -3023,7 +3031,7 @@ test('multi-megabyte Base64 Data URL becomes an attachment with exact bytes', as
     const request = route.request()
     const headers = request.headers()
     upload = {
-      body: request.postDataBuffer() ?? Buffer.alloc(0),
+      body: decodeUpload(request),
       contentType: headers['content-type'] ?? '',
       filename: headers['x-snip-filename'] ?? '',
     }

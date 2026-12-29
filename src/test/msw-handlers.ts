@@ -9,6 +9,11 @@ import {
   objectFixtures,
 } from './api-fixtures.ts'
 
+export function decodeUpload(request: Request) {
+  if (!request.body) throw new Error('Missing gzip body')
+  return new Response(request.body.pipeThrough(new DecompressionStream('gzip')))
+}
+
 function isAuthorized(request: Request) {
   return request.headers.get('authorization') === `Bearer ${API_TEST_TOKEN}`
 }
@@ -47,7 +52,7 @@ export const apiHandlers = [
       return unauthorized()
     }
 
-    const body = await request.arrayBuffer()
+    const body = await decodeUpload(request).arrayBuffer()
     const encodedFilename = request.headers.get('x-snip-filename')
     const ttl = request.headers.get('x-snip-ttl')
     const filename = encodedFilename

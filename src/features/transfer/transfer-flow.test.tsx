@@ -1,3 +1,4 @@
+import { decodeUpload } from '../../test/msw-handlers.ts'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryHistory } from '@tanstack/react-router'
 import {
@@ -230,7 +231,7 @@ describe('text transfer flow', () => {
       http.post(`${API_TEST_ORIGIN}/snip`, async ({ request }) => {
         createCount += 1
         createHeaders = request.headers
-        await request.arrayBuffer()
+        await decodeUpload(request).arrayBuffer()
         storedText = text
         return HttpResponse.json(
           createResponse(key, new TextEncoder().encode(storedText).byteLength),
@@ -567,7 +568,7 @@ describe('text transfer flow', () => {
     apiServer.use(
       http.post(`${API_TEST_ORIGIN}/snip`, async ({ request }) => {
         requests.push({
-          body: await request.text(),
+          body: await decodeUpload(request).text(),
           key: request.headers.get('x-snip-key'),
           overwrite: request.headers.get('x-snip-overwrite'),
           ttl: request.headers.get('x-snip-ttl'),
@@ -807,7 +808,7 @@ describe('text transfer flow', () => {
     apiServer.use(
       http.post(`${API_TEST_ORIGIN}/snip`, async ({ request }) => {
         requestCount += 1
-        await request.arrayBuffer()
+        await decodeUpload(request).arrayBuffer()
         const body = 'one request'
         await responseGate
         return HttpResponse.json(
@@ -1037,7 +1038,7 @@ describe('text transfer flow', () => {
       http.post(`${API_TEST_ORIGIN}/snip`, async ({ request }) => {
         createCount += 1
         headers = request.headers
-        received = new Uint8Array(await request.arrayBuffer())
+        received = new Uint8Array(await decodeUpload(request).arrayBuffer())
         return HttpResponse.json(
           {
             ...createResponse(key, bytes.byteLength),
@@ -1119,7 +1120,7 @@ describe('text transfer flow', () => {
     apiServer.use(
       http.post(`${API_TEST_ORIGIN}/snip`, async ({ request }) => {
         headers = request.headers
-        uploaded = new Uint8Array(await request.arrayBuffer())
+        uploaded = new Uint8Array(await decodeUpload(request).arrayBuffer())
         return HttpResponse.json(
           {
             ...createResponse('custom-type-key', bytes.byteLength),
@@ -1662,7 +1663,7 @@ iex "& { $code } '[file_path]'"`,
     let headers = new Headers()
     apiServer.use(
       http.post(`${API_TEST_ORIGIN}/snip`, async ({ request }) => {
-        received = new Uint8Array(await request.arrayBuffer())
+        received = new Uint8Array(await decodeUpload(request).arrayBuffer())
         headers = request.headers
         return HttpResponse.json(
           createResponse('converted-text', received.byteLength),
@@ -1730,7 +1731,7 @@ iex "& { $code } '[file_path]'"`,
     let headers = new Headers()
     apiServer.use(
       http.post(`${API_TEST_ORIGIN}/snip`, async ({ request }) => {
-        received = new Uint8Array(await request.arrayBuffer())
+        received = new Uint8Array(await decodeUpload(request).arrayBuffer())
         headers = request.headers
         return HttpResponse.json(
           createResponse('decoded-text', received.byteLength),
