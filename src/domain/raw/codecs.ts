@@ -95,7 +95,11 @@ function decodeBase64(value: string) {
   } catch {
     failRawConversion('invalid-base64', 'Base64 无法解码。')
   }
-  return Uint8Array.from(binary, (character) => character.charCodeAt(0))
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index)
+  }
+  return bytes
 }
 
 function parseBase64DataUrl(value: string) {
