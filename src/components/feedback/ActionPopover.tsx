@@ -35,6 +35,7 @@ export function FeedbackPopoverAnchor({
 
 interface ErrorPopoverProps {
   actions?: readonly FeedbackPopoverAction[]
+  children?: ReactNode
   className?: string
   descriptionId?: string
   detail?: string | null
@@ -64,6 +65,7 @@ function popupActions(actions: readonly FeedbackPopoverAction[]) {
 
 export function ErrorPopover({
   actions = [],
+  children,
   className = '',
   descriptionId,
   detail,
@@ -116,6 +118,7 @@ export function ErrorPopover({
             {detail ? (
               <small className="feedback-popover__detail">{detail}</small>
             ) : null}
+            {children}
             {actions.length > 0 ? (
               <div className="feedback-popover__actions">
                 {popupActions(actions)}

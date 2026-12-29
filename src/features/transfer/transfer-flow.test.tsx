@@ -407,8 +407,13 @@ describe('text transfer flow', () => {
         '服务端拒绝了发送选项：检查自定义 Key、检查附件文件名、检查附件 MIME。',
       ),
     ).toBeVisible()
-    expect(screen.queryByText(/private-key|Do not expose/)).toBeNull()
-    expect(screen.getByText('请求编号：field-request')).toBeVisible()
+    expect(screen.getByText(/请求编号 field-request/)).toBeVisible()
+    const log = screen.getByLabelText<HTMLTextAreaElement>('发送错误日志')
+    expect(log).not.toBeVisible()
+    await user.click(screen.getByText('查看错误详情'))
+    expect(log).toBeVisible()
+    expect(log.value).toContain('Do not expose supplied values')
+    expect(log.value).not.toContain('private-key')
     harness.destroy()
   })
 

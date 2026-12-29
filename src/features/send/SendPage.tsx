@@ -56,7 +56,9 @@ import type {
   RawTaskRequest,
 } from '../../workers/raw-task-types.ts'
 import { TextToAttachmentEditor } from './TextToAttachmentEditor.tsx'
+import { SendFailureLog } from './SendFailureLog.tsx'
 import {
+  canReopenTextEditing,
   isMutableSendState,
   useSendStore,
   useSendStoreApi,
@@ -404,13 +406,7 @@ export function SendPage() {
 
   const reopenTextEditing = () => {
     const current = store.getState()
-    if (
-      !isMutableSendState(current) ||
-      current.phase === 'editing' ||
-      current.draft.content.kind !== 'text'
-    ) {
-      return
-    }
+    if (!canReopenTextEditing(current)) return
     setDetailOpen(false)
     setCopyMessage('')
     setCopyError('')
@@ -605,7 +601,7 @@ export function SendPage() {
   const backgroundActionLabel =
     state.phase === 'sent'
       ? '新建正文'
-      : canModify && attachment === null
+      : canReopenTextEditing(state)
         ? '返回正文编辑'
         : null
   const isPrepared = !['editing', 'preparing', 'converting'].includes(
@@ -1096,6 +1092,7 @@ export function SendPage() {
                 state.phase === 'uncertain' ? (
                   <FeedbackPopoverAnchor>
                     <ErrorPopover
+                      key={state.operation.operationId}
                       actions={[
                         ...(state.phase === 'conflict'
                           ? [
@@ -1128,21 +1125,19 @@ export function SendPage() {
                               {
                                 icon: <RotateCcw aria-hidden="true" />,
                                 label: '返回编辑',
-                                onSelect: () => {
-                                  setDetailOpen(false)
-                                  setCopyMessage('')
-                                  setCopyError('')
-                                  store.getState().reopenEditing()
-                                },
+                                onSelect: reopenTextEditing,
                               },
                             ]
                           : []),
                       ]}
-                      detail={
-                        state.failure.requestId
-                          ? `请求编号：${state.failure.requestId}`
-                          : null
-                      }
+                      detail={[
+                        state.failure.status && `HTTP ${state.failure.status}`,
+                        state.failure.code,
+                        state.failure.requestId &&
+                          `请求编号 ${state.failure.requestId}`,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                       message={state.failure.message}
                       title={
                         state.phase === 'conflict'
@@ -1152,7 +1147,9 @@ export function SendPage() {
                             : '发送未完成'
                       }
                       triggerLabel="查看发送错误"
-                    />
+                    >
+                      <SendFailureLog log={state.failure.log} />
+                    </ErrorPopover>
                   </FeedbackPopoverAnchor>
                 ) : null}
 

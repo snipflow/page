@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useRef, useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -53,13 +53,23 @@ describe('ActionPopover', () => {
     expect(screen.queryByRole('status')).toBeNull()
   })
 
-  it('dismisses success automatically', async () => {
-    const user = userEvent.setup()
-    render(<SuccessPopoverHarness dismissAfterMs={50} />)
+  it('dismisses success automatically', () => {
+    vi.useFakeTimers()
+    try {
+      render(<SuccessPopoverHarness dismissAfterMs={50} />)
+      fireEvent.click(screen.getByRole('button', { name: '复制 Key' }))
 
-    await user.click(screen.getByRole('button', { name: '复制 Key' }))
-    expect(screen.getByRole('status')).toBeVisible()
-    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+      act(() => {
+        vi.advanceTimersByTime(49)
+      })
+      expect(screen.getByRole('status')).toHaveTextContent('Key 已复制')
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+      expect(screen.queryByRole('status')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('requires an explicit response for confirmation', async () => {

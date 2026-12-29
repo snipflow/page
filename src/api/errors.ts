@@ -15,6 +15,7 @@ interface SnipApiErrorOptions {
   status?: number
   payload?: ApiErrorPayload
   requestId?: string | null
+  responseExcerpt?: string
   cause?: unknown
 }
 
@@ -25,6 +26,7 @@ export class SnipApiError extends Error {
   readonly status: number | undefined
   readonly payload: ApiErrorPayload | undefined
   readonly requestId: string | null
+  readonly responseExcerpt: string | undefined
 
   constructor(message: string, options: SnipApiErrorOptions) {
     super(message, { cause: options.cause })
@@ -35,6 +37,7 @@ export class SnipApiError extends Error {
     this.status = options.status
     this.payload = options.payload
     this.requestId = options.requestId ?? options.payload?.requestId ?? null
+    this.responseExcerpt = options.responseExcerpt
   }
 }
 

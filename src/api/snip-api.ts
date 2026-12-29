@@ -130,6 +130,7 @@ async function parseControlResponse<T>(
         kind: aborted ? 'aborted' : 'network',
         operation,
         outcome: isWriteOperation(operation) ? 'unknown' : 'rejected',
+        status: response.status,
         requestId: response.headers.get('x-request-id'),
         cause,
       },
@@ -144,6 +145,7 @@ async function parseControlResponse<T>(
       kind: 'protocol',
       operation,
       outcome: isWriteOperation(operation) ? 'unknown' : 'rejected',
+      status: response.status,
       requestId: response.headers.get('x-request-id'),
       cause,
     })
@@ -155,6 +157,7 @@ async function parseControlResponse<T>(
       kind: 'protocol',
       operation,
       outcome: isWriteOperation(operation) ? 'unknown' : 'rejected',
+      status: response.status,
       requestId: response.headers.get('x-request-id'),
       cause: result.error,
     })
@@ -162,25 +165,39 @@ async function parseControlResponse<T>(
   return result.data
 }
 
-async function parseErrorPayload(response: Response) {
+async function parseErrorResponse(response: Response, captureExcerpt: boolean) {
+  let responseText: string
   try {
-    const value: unknown = JSON.parse(await response.text())
-    const result = errorResponseSchema.safeParse(value)
-    if (!result.success) {
-      return undefined
-    }
+    responseText = await response.text()
+  } catch (cause) {
+    return { cause }
+  }
 
-    return {
-      code: result.data.error.code,
-      message: result.data.error.message,
-      requestId:
-        result.data.error.requestId ??
-        response.headers.get('x-request-id') ??
-        null,
-      issues: result.data.error.issues ?? [],
+  try {
+    const value: unknown = JSON.parse(responseText)
+    const result = errorResponseSchema.safeParse(value)
+    if (result.success) {
+      return {
+        payload: {
+          code: result.data.error.code,
+          message: result.data.error.message,
+          requestId:
+            result.data.error.requestId ?? response.headers.get('x-request-id'),
+          issues: result.data.error.issues ?? [],
+        },
+      }
     }
   } catch {
-    return undefined
+    // A proxy can return an error in plain text or HTML.
+  }
+
+  if (!captureExcerpt || !responseText.trim()) return {}
+  const maxLength = 16_384
+  return {
+    responseExcerpt:
+      responseText.length > maxLength
+        ? `${responseText.slice(0, maxLength)}\n[Response truncated]`
+        : responseText,
   }
 }
 
@@ -245,12 +262,16 @@ export function createSnipApi({
     }
 
     if (!response.ok || response.status !== options.expectedStatus) {
-      const payload = await parseErrorPayload(response)
+      const errorResponse = await parseErrorResponse(
+        response,
+        options.operation === 'create',
+      )
       if (response.status === 401) {
         onUnauthorized?.(options.authSessionId ?? null)
       }
       throw new SnipApiError(
-        payload?.message ?? `Unexpected HTTP status ${response.status}`,
+        errorResponse.payload?.message ??
+          `Unexpected HTTP status ${response.status}`,
         {
           kind: response.ok ? 'protocol' : 'http',
           operation: options.operation,
@@ -260,7 +281,7 @@ export function createSnipApi({
               ? 'unknown'
               : 'rejected',
           status: response.status,
-          ...(payload ? { payload } : {}),
+          ...errorResponse,
           requestId: response.headers.get('x-request-id'),
         },
       )

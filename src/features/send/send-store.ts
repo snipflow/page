@@ -44,7 +44,9 @@ export interface SendOperationRecord {
 }
 
 export interface SendFailure {
+  code: string | null
   kind: 'conflict' | 'rejected' | 'uncertain'
+  log: string
   message: string
   requestId: string | null
   status: number | null
@@ -217,6 +219,13 @@ export function isMutableSendState(
   return ['editing', 'ready', 'failed'].includes(state.phase)
 }
 
+export function canReopenTextEditing(state: SendState) {
+  return (
+    state.draft.content.kind === 'text' &&
+    ['ready', 'failed', 'conflict', 'uncertain'].includes(state.phase)
+  )
+}
+
 function localIdentity(
   draft: SendDraft,
   sessionId: string,
@@ -335,13 +344,7 @@ export function createSendStore({
 
     reopenEditing() {
       set((state) => {
-        if (
-          !isMutableSendState(state) ||
-          state.phase === 'editing' ||
-          state.draft.content.kind !== 'text'
-        ) {
-          return state
-        }
+        if (!canReopenTextEditing(state)) return state
         const revision = state.draft.revision + 1
         return {
           phase: 'editing',
@@ -351,6 +354,10 @@ export function createSendStore({
               state.draft.dismissedRawRevision === state.draft.revision
                 ? revision
                 : state.draft.dismissedRawRevision,
+            options:
+              state.phase === 'conflict'
+                ? { ...state.draft.options, overwrite: false }
+                : state.draft.options,
             revision,
           },
         }

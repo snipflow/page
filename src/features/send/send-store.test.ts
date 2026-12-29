@@ -223,7 +223,7 @@ describe('send store', () => {
     })
   })
 
-  it('allows only key change, overwrite confirmation, or explicit exit from conflict', () => {
+  it('requires a key change, overwrite confirmation, or exit from conflict before sending', () => {
     const store = makeStore()
     store.getState().editText('conflicting payload')
     store.getState().confirmText()
@@ -233,7 +233,9 @@ describe('send store', () => {
     store.getState().resolveSend(operation, 'session-one', {
       type: 'failure',
       failure: {
+        code: null,
         kind: 'conflict',
+        log: '',
         message: 'occupied',
         requestId: null,
         status: 409,
@@ -257,7 +259,9 @@ describe('send store', () => {
     store.getState().resolveSend(overwrite, 'session-one', {
       type: 'failure',
       failure: {
+        code: null,
         kind: 'conflict',
+        log: '',
         message: 'still occupied',
         requestId: null,
         status: 409,
@@ -281,7 +285,14 @@ describe('send store', () => {
 
       store.getState().resolveSend(operation, 'session-one', {
         type: 'failure',
-        failure: { kind, message: 'failure', requestId: null, status: null },
+        failure: {
+          code: null,
+          kind,
+          log: '',
+          message: 'failure',
+          requestId: null,
+          status: null,
+        },
       })
 
       expect(store.getState()).toMatchObject({
@@ -300,7 +311,9 @@ describe('send store', () => {
     store.getState().resolveSend(operation, 'session-one', {
       type: 'failure',
       failure: {
+        code: null,
         kind: 'uncertain',
+        log: '',
         message: 'unknown',
         requestId: null,
         status: null,

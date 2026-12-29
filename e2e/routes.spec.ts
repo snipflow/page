@@ -2618,6 +2618,98 @@ test.describe('authenticated session navigation', () => {
   })
 })
 
+for (const failure of [
+  {
+    status: 400,
+    statusText: 'Bad Request',
+    title: '发送未完成',
+    response: {
+      json: {
+        error: {
+          code: 'INVALID_INPUT',
+          message: 'Some send options are invalid',
+          issues: [{ path: ['ttl'], message: 'TTL exceeds the limit' }],
+        },
+      },
+    },
+    diagnostic: 'TTL exceeds the limit',
+  },
+  {
+    status: 502,
+    statusText: 'Bad Gateway',
+    title: '发送结果不确定',
+    response: { contentType: 'text/plain', body: 'Upstream connection reset' },
+    diagnostic: 'Upstream connection reset',
+  },
+]) {
+  test(`send HTTP ${failure.status} exposes copyable diagnostics and returns to the draft`, async ({
+    page,
+    context,
+  }, testInfo) => {
+    const issues = collectRuntimeIssues(page)
+    await seedCachedAuth(context)
+    await mockAuthentication(page)
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+
+    const source = 'Keep this draft after the send failure'
+    const requestId = 'browser-send-failure'
+    let posts = 0
+    await page.route('**/snip', async (route) => {
+      posts += 1
+      await route.fulfill({
+        status: failure.status,
+        headers: { 'x-request-id': requestId },
+        ...failure.response,
+      })
+    })
+
+    await page.goto('/send')
+    const editor = page.getByLabel('正文', { exact: true })
+    await editor.fill(source)
+    await page.getByRole('button', { name: '完成', exact: true }).click()
+    await page.getByRole('button', { name: '发送文本' }).click()
+
+    const error = page.getByRole('dialog', { name: failure.title })
+    await expect(error.getByRole('alert')).toBeVisible()
+    await expect(error.locator('.feedback-popover__detail')).toContainText(
+      `HTTP ${failure.status}`,
+    )
+    const log = error.getByRole('textbox', { name: '发送错误日志' })
+    await expect(log).toBeHidden()
+    await page.screenshot({
+      path: testInfo.outputPath('send-error-summary.png'),
+    })
+
+    await error.getByRole('button', { name: '复制日志' }).click()
+    await expect(error.getByRole('status')).toHaveText('日志已复制')
+    await expect(log).toBeHidden()
+    const copiedLog = await page.evaluate(() => navigator.clipboard.readText())
+    expect(copiedLog).toContain(`Request ID: ${requestId}`)
+    expect(copiedLog).toContain(failure.diagnostic)
+    expect(copiedLog).not.toContain(BROWSER_TEST_TOKEN)
+    expect(copiedLog).not.toContain(source)
+    await error.getByText('查看错误详情').click()
+    await expect(log).toBeVisible()
+    await expect(log).toHaveValue(copiedLog.replaceAll('\r\n', '\n'))
+    await page.screenshot({
+      path: testInfo.outputPath('send-error-details.png'),
+    })
+
+    await clickTransferBackground(page, '返回正文编辑')
+    await expect(editor).toBeFocused()
+    await expect(editor).toHaveValue(source)
+    await expect(error).toBeHidden()
+    expect(posts).toBe(1)
+    await expectNoHorizontalOverflow(page)
+    expectRuntimeIssues(issues, {
+      consoleErrors: [
+        `Failed to load resource: the server responded with a status of ${failure.status} (${failure.statusText})`,
+      ],
+      failedResponses: [`${failure.status} POST http://127.0.0.1:10010/snip`],
+    })
+  })
+}
+
 test('local block conversions use the browser Worker and send exact current bytes', async ({
   page,
   context,

@@ -64,36 +64,92 @@ function operationByteSize(operation: SendOperation) {
     : operation.content.body.size
 }
 
+function describeError(error: unknown): string[] {
+  const causes = new Set<Error>()
+  const descriptions: string[] = []
+  let current = error
+  while (current instanceof Error && !causes.has(current)) {
+    causes.add(current)
+    descriptions.push(current.stack ?? `${current.name}: ${current.message}`)
+    current = current.cause
+  }
+  if (typeof current === 'string') descriptions.push(current)
+  return descriptions
+}
+
+function logIssue(issue: unknown) {
+  if (!issue || typeof issue !== 'object') return {}
+  // Validation issues can include values supplied in the request.
+  const { code, field, path, message, expected, format, minimum, maximum } =
+    issue as Record<string, unknown>
+  return { code, field, path, message, expected, format, minimum, maximum }
+}
+
+function sendFailureDiagnostics(error: unknown, operation: SendOperation) {
+  const apiError = isSnipApiError(error) ? error : null
+  const status = apiError?.status ?? null
+  const code = apiError?.payload?.code ?? null
+  const requestId = apiError?.requestId ?? null
+  const issues = apiError?.payload?.issues
+  const errorMessage =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : 'Unknown error'
+  const log = [
+    'Snipflow POST /snip',
+    `Error: ${errorMessage}`,
+    ...(issues?.length
+      ? [`Issues:\n${JSON.stringify(issues.map(logIssue), null, 2)}`]
+      : []),
+    ...(apiError?.responseExcerpt
+      ? [`Response:\n${apiError.responseExcerpt}`]
+      : []),
+    `Time: ${new Date().toISOString()}`,
+    `Size: ${operationByteSize(operation)} B`,
+    ...(apiError
+      ? [`Kind: ${apiError.kind}`, `Outcome: ${apiError.outcome}`]
+      : []),
+    ...(status === null ? [] : [`HTTP ${status}`]),
+    ...(code ? [`Code: ${code}`] : []),
+    ...(requestId ? [`Request ID: ${requestId}`] : []),
+    ...(error instanceof SnipValidationError ? [`Field: ${error.field}`] : []),
+    ...describeError(error).map((text, index) =>
+      index === 0 ? text : `Caused by:\n${text}`,
+    ),
+  ].join('\n')
+  return { code, log, requestId, status }
+}
+
 function normalizeSendFailure(
   error: unknown,
   operation: SendOperation,
 ): SendFailure {
+  const diagnostics = sendFailureDiagnostics(error, operation)
   if (error instanceof SnipValidationError) {
     return {
+      ...diagnostics,
       kind: 'rejected',
       message:
         error.field === 'key'
           ? '自定义 key 只能包含字母、数字、下划线或连字符。'
           : '发送选项无效，请检查后重试。',
-      requestId: null,
-      status: null,
     }
   }
   if (isSnipApiError(error)) {
     if (error.status === 409) {
       return {
+        ...diagnostics,
         kind: 'conflict',
         message: '该 key 已存在。请修改 key，或明确允许覆盖后再发送。',
-        requestId: error.requestId,
-        status: error.status,
       }
     }
     if (error.outcome === 'unknown') {
       return {
+        ...diagnostics,
         kind: 'uncertain',
         message: '无法确认服务端是否已经保存，本次请求不会自动重发。',
-        requestId: error.requestId,
-        status: error.status ?? null,
       }
     }
 
@@ -111,18 +167,16 @@ function normalizeSendFailure(
               ? '服务端不接受当前发送方法，请检查 API 配置。'
               : '发送未完成，请检查内容与发送选项。'
     return {
+      ...diagnostics,
       kind: 'rejected',
       message,
-      requestId: error.requestId,
-      status: error.status ?? null,
     }
   }
 
   return {
+    ...diagnostics,
     kind: 'uncertain',
     message: '无法确认服务端是否已经保存，本次请求不会自动重发。',
-    requestId: null,
-    status: null,
   }
 }
 
