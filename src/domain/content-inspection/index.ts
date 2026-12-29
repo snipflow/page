@@ -236,6 +236,9 @@ export async function prepareAttachmentDraft(
   if (genericContentType && fullText !== null && inferredContentType) {
     contentType = inferredContentType
   }
+  if (inspection.fileType.group === 'executable' && inferredContentType) {
+    contentType = inferredContentType
+  }
 
   if (
     /\.ts$/i.test(filename) &&

@@ -103,6 +103,20 @@ function uniqueConflicts(values: FileTypeId[]) {
   return [...new Set(values)]
 }
 
+const executableContainers: Partial<Record<FileTypeId, readonly FileTypeId[]>> =
+  {
+    msix: ['zip'],
+    run: ['bin', 'shell', 'txt'],
+    sys: ['exe'],
+  }
+
+export function isExecutableContainer(
+  fileType: FileTypeId,
+  container: FileTypeId,
+) {
+  return executableContainers[fileType]?.includes(container) ?? false
+}
+
 export function isTextFileType(definition: FileTypeDefinition) {
   return (
     definition.group === 'text' ||
@@ -113,10 +127,18 @@ export function isTextFileType(definition: FileTypeDefinition) {
 
 export function deriveContentType(input: FileTypeEvidence): DerivedContentType {
   const mimeDefinition = fileTypeFromMimeType(input.contentType)
-  const filenameDefinition = fileTypeFromFilename(input.filename)
   const signatureDefinition = input.signatureFileType
     ? definitionById(input.signatureFileType)
     : null
+  const namedType = fileTypeFromFilename(input.filename)
+  const filenameDefinition =
+    namedType?.id === 'bin' && (mimeDefinition || signatureDefinition)
+      ? null
+      : namedType
+  const executableDefinition =
+    filenameDefinition?.group === 'executable'
+      ? filenameDefinition
+      : mimeDefinition
 
   const metadataCandidates = [mimeDefinition, filenameDefinition].filter(
     (definition): definition is FileTypeDefinition =>
@@ -126,7 +148,16 @@ export function deriveContentType(input: FileTypeEvidence): DerivedContentType {
   let fileType: FileTypeDefinition
   let evidence: DerivedContentType['evidence']
 
-  if (signatureDefinition && signatureDefinition.id !== 'unknown') {
+  if (
+    executableDefinition?.group === 'executable' &&
+    (signatureDefinition
+      ? isExecutableContainer(executableDefinition.id, signatureDefinition.id)
+      : mimeDefinition &&
+        isExecutableContainer(executableDefinition.id, mimeDefinition.id))
+  ) {
+    fileType = executableDefinition
+    evidence = fileType === filenameDefinition ? 'extension' : 'metadata'
+  } else if (signatureDefinition && signatureDefinition.id !== 'unknown') {
     fileType = signatureDefinition
     evidence = 'signature'
     for (const candidate of metadataCandidates) {

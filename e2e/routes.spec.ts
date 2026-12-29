@@ -2168,7 +2168,7 @@ test.describe('authenticated session navigation', () => {
     expectRuntimeIssues(issues)
   })
 
-  test('unknown binary keeps metadata and download when no preview is allowed', async ({
+  test('generic binary keeps metadata and download when no preview is allowed', async ({
     page,
   }, testInfo) => {
     const issues = collectRuntimeIssues(page)
@@ -2212,6 +2212,7 @@ test.describe('authenticated session navigation', () => {
     await page.getByRole('button', { name: '获取内容' }).click()
     const block = page.getByRole('button', { name: `打开${filename}详情` })
     await expect(block).toBeVisible()
+    await expect(block.getByText('BIN', { exact: true })).toBeVisible()
     expect(listRequests).toBe(0)
     await block.click()
     await expect(page.getByText('此类型仅提供文件信息')).toBeVisible()
@@ -3103,6 +3104,82 @@ test('XZ files retain bytes through upload, conversion, receive, and dashboard c
     path: testInfo.outputPath('xz-dashboard-sizes.png'),
     fullPage: true,
   })
+  await expectNoHorizontalOverflow(page)
+  expectRuntimeIssues(issues)
+})
+
+test('MSIX keeps its identity and bytes through upload, receive, and download', async ({
+  page,
+  context,
+}, testInfo) => {
+  const issues = collectRuntimeIssues(page)
+  await seedCachedAuth(context)
+  await mockAuthentication(page)
+  const key = 'browser-executable'
+  const filename = 'installer.msix'
+  const bytes = Buffer.alloc(22)
+  bytes.writeUInt32LE(0x06054b50)
+  const item = {
+    key,
+    filename,
+    contentType: 'application/msix',
+    size: bytes.length,
+    createdAt: '2026-09-11T00:00:00.000Z',
+    expiresAt: null,
+  }
+  let uploaded: Buffer | null = null
+  await page.route('**/snip', async (route) => {
+    const request = route.request()
+    const headers = request.headers()
+    expect(headers['content-type']).toBe(item.contentType)
+    expect(headers['x-snip-filename']).toBe(filename)
+    uploaded = decodeUpload(request)
+    await route.fulfill({ status: 201, json: { ...item, source: 'page' } })
+  })
+  await page.route(`**/snip/${key}`, (route) =>
+    route.fulfill({
+      headers: {
+        'content-type': item.contentType,
+        'content-disposition': `attachment; filename="${filename}"`,
+      },
+      body: bytes,
+    }),
+  )
+
+  await page.goto('/send')
+  await page.getByLabel('选择附件').setInputFiles({
+    name: filename,
+    mimeType: 'application/zip',
+    buffer: bytes,
+  })
+  await expect(page.locator('.content-block__type-label')).toHaveText('MSIX')
+  await page.getByRole('button', { name: `发送 ${filename}` }).click()
+  await expect(page.locator('.send-credential strong')).toHaveText(key)
+  expect(uploaded).toEqual(bytes)
+
+  await page.goto(`/receive/${key}`)
+  await page.getByRole('button', { name: `打开${filename}详情` }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByText('此类型仅提供文件信息')).toBeVisible()
+  await expect(
+    dialog.getByText(item.contentType, { exact: true }),
+  ).toBeVisible()
+  await page.screenshot({
+    path: testInfo.outputPath('msix-receive-detail.png'),
+  })
+  const downloadPromise = page.waitForEvent('download')
+  await dialog.getByRole('button', { name: '下载', exact: true }).click()
+  const download = await downloadPromise
+  expect(download.suggestedFilename()).toBe(filename)
+  const stream = await download.createReadStream()
+  const chunks: Buffer[] = []
+  for await (const chunk of stream) chunks.push(Buffer.from(chunk))
+  expect(Buffer.concat(chunks)).toEqual(bytes)
+
+  await mockDashboardData(page, [item])
+  await page.goto('/dashboard')
+  const card = page.getByRole('button', { name: `打开${filename}详情` })
+  await expect(card.getByText('MSIX', { exact: true })).toBeVisible()
   await expectNoHorizontalOverflow(page)
   expectRuntimeIssues(issues)
 })

@@ -1,5 +1,12 @@
 export type FileTypeGroup =
-  'archive' | 'code' | 'document' | 'image' | 'media' | 'other' | 'text'
+  | 'archive'
+  | 'code'
+  | 'document'
+  | 'executable'
+  | 'image'
+  | 'media'
+  | 'other'
+  | 'text'
 
 import type { PreviewKind } from '../preview/index.ts'
 
@@ -688,6 +695,69 @@ export const FILE_TYPE_CONFIG = [
     previewKind: 'metadata-only',
     conversion: decodedConversion,
     autoRecommend: true,
+  },
+  {
+    id: 'exe',
+    label: 'EXE',
+    group: 'executable',
+    extensions: ['exe'],
+    mimeTypes: [
+      'application/x-msdownload',
+      'application/vnd.microsoft.portable-executable',
+      'application/x-dosexec',
+    ],
+    previewKind: 'metadata-only',
+    conversion: decodedConversion,
+  },
+  {
+    id: 'sys',
+    label: 'SYS',
+    group: 'executable',
+    extensions: ['sys'],
+    mimeTypes: ['application/octet-stream'],
+    previewKind: 'metadata-only',
+    conversion: decodedConversion,
+  },
+  {
+    id: 'msix',
+    label: 'MSIX',
+    group: 'executable',
+    extensions: ['msix'],
+    mimeTypes: ['application/msix'],
+    previewKind: 'metadata-only',
+    conversion: decodedConversion,
+  },
+  {
+    id: 'msi',
+    label: 'MSI',
+    group: 'executable',
+    extensions: ['msi'],
+    mimeTypes: ['application/x-msi', 'application/x-ms-installer'],
+    previewKind: 'metadata-only',
+    conversion: decodedConversion,
+  },
+  {
+    id: 'bin',
+    label: 'BIN',
+    group: 'executable',
+    extensions: ['bin', 'elf'],
+    mimeTypes: [
+      'application/octet-stream',
+      'application/x-elf',
+      'application/x-executable',
+      'application/x-pie-executable',
+    ],
+    previewKind: 'metadata-only',
+    conversion: decodedConversion,
+  },
+  {
+    id: 'run',
+    label: 'RUN',
+    group: 'executable',
+    extensions: ['run'],
+    mimeTypes: ['application/octet-stream'],
+    previewKind: 'metadata-only',
+    conversion: decodedConversion,
   },
   {
     id: 'custom',

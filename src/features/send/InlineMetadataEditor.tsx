@@ -13,7 +13,9 @@ import {
   type SubmitEvent,
 } from 'react'
 import {
+  canOverrideAttachmentType,
   FILE_TYPE_DEFINITIONS,
+  findFileTypeByMimeType,
   parseMimeType,
   SnipValidationError,
   type AttachmentDraftContent,
@@ -203,7 +205,7 @@ interface AttachmentTypeOption {
 const TYPE_OPTIONS: AttachmentTypeOption[] = FILE_TYPE_DEFINITIONS.flatMap(
   (definition) => {
     const mimeType = definition.mimeTypes[0]
-    return mimeType && !['custom', 'unknown'].includes(definition.id)
+    return mimeType && findFileTypeByMimeType(mimeType) === definition
       ? [
           {
             definition,
@@ -379,10 +381,7 @@ export function AttachmentTypeEditor({
   canEdit,
   onApply,
 }: AttachmentMetadataEditorProps) {
-  const canEditType =
-    canEdit &&
-    (attachment.inspection.fileType.id === 'unknown' ||
-      attachment.inspection.evidence === 'override')
+  const canEditType = canEdit && canOverrideAttachmentType(attachment)
   const mimeType =
     parseMimeType(attachment.contentType)?.essence ?? attachment.contentType
 

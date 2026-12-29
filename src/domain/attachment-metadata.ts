@@ -55,13 +55,20 @@ function withOriginalConflicts(
   return [...new Set([...current.inspection.conflicts, ...conflicts])]
 }
 
+export function canOverrideAttachmentType(current: AttachmentDraftContent) {
+  const { evidence, fileType } = current.inspection
+  return (
+    fileType.id === 'unknown' ||
+    (fileType.id === 'bin' && evidence === 'extension') ||
+    evidence === 'override'
+  )
+}
+
 export function applyAttachmentMetadataUpdate(
   current: AttachmentDraftContent,
   update: AttachmentMetadataUpdate,
 ): AttachmentDraftContent {
-  const mayOverrideType =
-    current.inspection.fileType.id === 'unknown' ||
-    current.inspection.evidence === 'override'
+  const mayOverrideType = canOverrideAttachmentType(current)
 
   if (update.contentType !== undefined && !mayOverrideType) {
     throw new SnipValidationError(
@@ -74,8 +81,20 @@ export function applyAttachmentMetadataUpdate(
     const filename = requireEditableFilename(
       update.filename,
       current.inspection.fileType,
-      current.inspection.evidence !== 'override',
+      !mayOverrideType,
     )
+    if (current.inspection.fileType.id === 'bin' && mayOverrideType) {
+      const derived = deriveContentType({
+        contentType: current.contentType,
+        disposition: 'attachment',
+        filename,
+      })
+      return {
+        ...current,
+        filename,
+        inspection: { ...current.inspection, ...derived },
+      }
+    }
     return { ...current, filename }
   }
 

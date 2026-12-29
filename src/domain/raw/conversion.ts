@@ -3,6 +3,7 @@ import {
   FILE_TYPE_DEFINITIONS,
   findFileTypeByExtension,
   getFileTypeDefinition,
+  isExecutableContainer,
   isTextFileType,
   type FileTypeDefinition,
 } from '../file-types/index.ts'
@@ -44,7 +45,7 @@ function validateStructuredText(definition: FileTypeDefinition, value: string) {
 async function detectedBinaryType(bytes: Uint8Array) {
   try {
     const detected = await fileTypeFromBuffer(bytes)
-    return detected ? (findFileTypeByExtension(detected.ext)?.id ?? null) : null
+    return detected?.ext ?? null
   } catch {
     return null
   }
@@ -107,8 +108,11 @@ async function validateTargetBytes(
   if (interpretation === 'utf8' && !definition.conversion.allowUtf8Source) {
     fail('type-mismatch', `${definition.label} 不能由普通 UTF-8 文本伪装生成。`)
   }
-  const detectedType = await detectedBinaryType(bytes)
+  const detectedExtension = await detectedBinaryType(bytes)
   if (definition.id === 'custom') return
+  const detectedType = detectedExtension
+    ? (findFileTypeByExtension(detectedExtension)?.id ?? null)
+    : null
 
   if (isTextFileType(definition)) {
     if (detectedType) {
@@ -124,7 +128,17 @@ async function validateTargetBytes(
     return
   }
 
-  if (!detectedType || detectedType !== definition.id) {
+  if (definition.id === 'msi' && detectedExtension === 'cfb') return
+  if (
+    !detectedExtension &&
+    (definition.id === 'bin' || definition.id === 'run')
+  )
+    return
+  if (
+    !detectedType ||
+    (detectedType !== definition.id &&
+      !isExecutableContainer(definition.id, detectedType))
+  ) {
     fail('type-mismatch', `字节特征与 ${definition.label} 类型不匹配。`)
   }
 }

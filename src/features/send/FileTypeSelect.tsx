@@ -20,6 +20,7 @@ const GROUP_LABELS: Record<FileTypeGroup, string> = {
   archive: '归档',
   code: '结构与源码',
   document: '文档',
+  executable: '可执行与二进制文件',
   image: '图片',
   media: '音频与视频',
   other: '其他',
@@ -33,6 +34,7 @@ const GROUP_ORDER: FileTypeGroup[] = [
   'media',
   'document',
   'archive',
+  'executable',
   'other',
 ]
 

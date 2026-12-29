@@ -9,6 +9,7 @@ const BLOCK_SPANS: Readonly<Record<FileTypeGroup, number>> = {
   archive: 30,
   code: 34,
   document: 36,
+  executable: 32,
   image: 42,
   media: 40,
   other: 32,

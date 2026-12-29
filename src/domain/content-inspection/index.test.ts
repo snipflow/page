@@ -1,4 +1,5 @@
 import {
+  convertTextToAttachment,
   createTextPreview,
   inspectBlob,
   MAX_RASTER_PIXELS,
@@ -42,6 +43,66 @@ function mp4Header() {
 }
 
 describe('content inspection', () => {
+  it.each([
+    ['exe', '', 'application/x-msdownload', [0x4d, 0x5a, 0, 1]],
+    [
+      'sys',
+      'application/x-msdownload',
+      'application/octet-stream',
+      [0x4d, 0x5a, 0, 2],
+    ],
+    [
+      'msix',
+      'application/x-zip-compressed',
+      'application/msix',
+      [0x50, 0x4b, 0x05, 0x06, ...Array<number>(18).fill(0)],
+    ],
+    [
+      'msi',
+      'application/x-ms-installer',
+      'application/x-msi',
+      [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1],
+    ],
+    ['bin', '', 'application/octet-stream', [0, 0xff, 0x10]],
+    [
+      'run',
+      'text/x-shellscript',
+      'application/octet-stream',
+      [0x23, 0x21, 0x2f, 0x62, 0x69, 0x6e, 0x2f, 0x73, 0x68, 0x0a, 0xff],
+    ],
+  ] as const)(
+    'keeps %s as a download-only attachment during import and conversion',
+    async (fileTypeId, browserMime, contentType, sample) => {
+      const bytes = new Uint8Array(sample)
+      const filename = `sample.${fileTypeId.toUpperCase()}`
+      const file = new File([bytes], filename, { type: browserMime })
+      const draft = await prepareAttachmentDraft(file, 1024)
+      expect(draft).toMatchObject({
+        filename,
+        contentType,
+        inspection: {
+          fileType: { id: fileTypeId, group: 'executable' },
+          contentRole: 'attachment',
+          previewKind: 'metadata-only',
+          conflicts: [],
+        },
+      })
+      expect(draft.body).toBe(file)
+
+      const received = await inspectBlob({ blob: file, contentType, filename })
+      expect(received.inspection.fileType.id).toBe(fileTypeId)
+      expect(received.fullText).toBeNull()
+
+      const converted = await convertTextToAttachment(
+        btoa(String.fromCharCode(...bytes)),
+        { fileTypeId, filename, interpretation: 'base64', customMimeType: '' },
+        1024,
+      )
+      expect(converted).toMatchObject({ filename, contentType, fileTypeId })
+      expect(new Uint8Array(converted.bytes)).toEqual(bytes)
+    },
+  )
+
   it.each(['application/x-xz', 'application/octet-stream', ''])(
     'recognizes an XZ attachment with browser MIME %j',
     async (type) => {
